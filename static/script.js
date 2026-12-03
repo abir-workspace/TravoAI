@@ -1,25 +1,75 @@
-async function sendMessage() {
-    const input = document.getElementById("userInput");
-    const sendButton = document.getElementById("sendBtn");
-    const buttonText = document.getElementById("btnText");
-    const loader = document.getElementById("btnLoader");
-    const errorBox = document.getElementById("errorBox");
-    const resultSection = document.getElementById("resultSection");
+let currentThreadId = localStorage.getItem("travel_thread_id") || null;
+let latestAnswerMarkdown = "";
 
-    const message = input.value.trim();
-    errorBox.textContent = "";
+function setPrompt(text) {
+    document.getElementById("userInput").value = text;
+}
+
+function setLoading(isLoading) {
+    const sendBtn = document.getElementById("sendBtn");
+    const btnText = document.getElementById("btnText");
+    const btnLoader = document.getElementById("btnLoader");
+
+    sendBtn.disabled = isLoading;
+
+    if (isLoading) {
+        btnText.classList.add("hidden");
+        btnLoader.classList.remove("hidden");
+    } else {
+        btnText.classList.remove("hidden");
+        btnLoader.classList.add("hidden");
+    }
+}
+
+function showError(message) {
+    const errorBox = document.getElementById("errorBox");
+
+    errorBox.textContent = message;
+    errorBox.classList.remove("hidden");
+}
+
+function hideError() {
+    const errorBox = document.getElementById("errorBox");
+
     errorBox.classList.add("hidden");
+    errorBox.textContent = "";
+}
+
+function showResult(answer, threadId) {
+    latestAnswerMarkdown = answer;
+
+    const resultSection = document.getElementById("resultSection");
+    const resultBox = document.getElementById("resultBox");
+    const threadInfo = document.getElementById("threadInfo");
+
+    if (typeof marked !== "undefined") {
+        resultBox.innerHTML = marked.parse(answer);
+    } else {
+        resultBox.innerText = answer;
+    }
+
+    threadInfo.textContent = `Thread ID: ${threadId}`;
+
+    resultSection.classList.remove("hidden");
+
+    resultSection.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+    });
+}
+
+async function sendMessage() {
+    hideError();
+
+    const input = document.getElementById("userInput");
+    const message = input.value.trim();
 
     if (!message) {
-        errorBox.textContent = "Enter a travel request before generating a plan.";
-        errorBox.classList.remove("hidden");
-        input.focus();
+        showError("Please enter your travel request first.");
         return;
     }
 
-    sendButton.disabled = true;
-    buttonText.textContent = "Generating...";
-    loader.classList.remove("hidden");
+    setLoading(true);
 
     try {
         const response = await fetch("/api/travel", {
@@ -27,70 +77,107 @@ async function sendMessage() {
             headers: {
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ message })
+            body: JSON.stringify({
+                message: message,
+                thread_id: currentThreadId
+            })
         });
+
         const data = await response.json();
 
         if (!response.ok || !data.success) {
-            throw new Error(data.error || `Request failed (${response.status}).`);
+            throw new Error(data.error || "Something went wrong.");
         }
 
-        const resultBox = document.getElementById("resultBox");
-        const answer = String(data.answer || "The planner returned an empty response.");
+        currentThreadId = data.thread_id;
+        localStorage.setItem("travel_thread_id", currentThreadId);
 
-        if (window.marked && typeof window.marked.parse === "function") {
-            resultBox.innerHTML = window.marked.parse(answer);
-        } else {
-            resultBox.textContent = answer;
-        }
+        showResult(data.answer, data.thread_id);
 
-        document.getElementById("threadInfo").textContent =
-            `Thread ID: ${data.thread_id || "-"}`;
-        resultSection.classList.remove("hidden");
-        resultSection.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
-        errorBox.textContent = error.message || "Unable to generate a travel plan.";
-        errorBox.classList.remove("hidden");
+        showError(error.message);
     } finally {
-        sendButton.disabled = false;
-        buttonText.textContent = "Generate Plan";
-        loader.classList.add("hidden");
+        setLoading(false);
     }
 }
 
-function setPrompt(prompt) {
-    const input = document.getElementById("userInput");
-    input.value = prompt;
-    input.focus();
-}
+function copyResult() {
+    const resultBox = document.getElementById("resultBox");
+    const text = resultBox.innerText;
 
-async function copyResult() {
-    const result = document.getElementById("resultBox").innerText;
-
-    try {
-        await navigator.clipboard.writeText(result);
-    } catch (error) {
-        const errorBox = document.getElementById("errorBox");
-        errorBox.textContent = "Could not copy the plan. Check your browser clipboard permissions.";
-        errorBox.classList.remove("hidden");
-    }
-}
-
-function downloadPDF() {
-    if (typeof window.html2pdf !== "function") {
-        const errorBox = document.getElementById("errorBox");
-        errorBox.textContent = "PDF export is unavailable. Check your internet connection and try again.";
-        errorBox.classList.remove("hidden");
+    if (!text) {
         return;
     }
 
-    window.html2pdf()
-        .set({
-            margin: 10,
-            filename: "travo-ai-travel-plan.pdf",
-            html2canvas: { scale: 2 },
-            jsPDF: { unit: "mm", format: "a4", orientation: "portrait" }
+    navigator.clipboard.writeText(text)
+        .then(() => {
+            const copyBtn = document.querySelector(".copy-btn");
+            const oldText = copyBtn.textContent;
+
+            copyBtn.textContent = "Copied!";
+
+            setTimeout(() => {
+                copyBtn.textContent = oldText;
+            }, 1400);
         })
-        .from(document.getElementById("pdfContent"))
-        .save();
+        .catch(() => {
+            showError("Could not copy result.");
+        });
 }
+
+function downloadPDF() {
+    const pdfContent = document.getElementById("pdfContent");
+
+    if (!latestAnswerMarkdown || !pdfContent) {
+        showError("No travel plan available to download.");
+        return;
+    }
+
+    const downloadBtn = document.querySelector(".download-btn");
+    const oldText = downloadBtn.textContent;
+
+    downloadBtn.textContent = "Preparing PDF...";
+    downloadBtn.disabled = true;
+
+    const options = {
+        margin: 0.5,
+        filename: "ai-travel-plan.pdf",
+        image: {
+            type: "jpeg",
+            quality: 0.98
+        },
+        html2canvas: {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: "#ffffff"
+        },
+        jsPDF: {
+            unit: "in",
+            format: "a4",
+            orientation: "portrait"
+        },
+        pagebreak: {
+            mode: ["avoid-all", "css", "legacy"]
+        }
+    };
+
+    html2pdf()
+        .set(options)
+        .from(pdfContent)
+        .save()
+        .then(() => {
+            downloadBtn.textContent = oldText;
+            downloadBtn.disabled = false;
+        })
+        .catch(() => {
+            downloadBtn.textContent = oldText;
+            downloadBtn.disabled = false;
+            showError("Could not download PDF.");
+        });
+}
+
+document.addEventListener("keydown", function(event) {
+    if (event.ctrlKey && event.key === "Enter") {
+        sendMessage();
+    }
+});
