@@ -9,4 +9,7 @@ conda activate travo
 3. Install the requirements 
 pip install -r requirements.txt
 
+The Groq chat model defaults to `openai/gpt-oss-120b`. To use another model
+available to your Groq API key, set `GROQ_MODEL` in your `.env` file.
+
 
